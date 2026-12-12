@@ -47,8 +47,115 @@
     // Currency icon URLs
     const vbuckIcon = 'https://fortnite-api.com/images/vbuck.png';
     const bahtIcon = 'https://raw.githubusercontent.com/boyphongsakorn/fortniteshopthai/refs/heads/main/static/baht.png';
-    
+    const defaultShopURL = 'https://www.fortnite.com/item-shop?creator-code=boyalone99';
+
     $: currencyIcon = showBaht ? bahtIcon : vbuckIcon;
+
+    function withCreatorCode(url) {
+        if (!url) return defaultShopURL;
+        const absolute = url.startsWith('http') ? url : 'https://www.fortnite.com' + url;
+        return absolute + (absolute.includes('?') ? '&' : '?') + 'creator-code=boyalone99';
+    }
+
+    function normalizeName(value = '') {
+        return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    }
+
+    // fortnite-api.com does not expose web URLs, so resolve each entry to its own
+    // fortnite.com page using itemshop.gg's free shop feed, which lists the
+    // item-specific sourceUrl for every offer.
+    async function getItemLinkResolver() {
+        try {
+            const res = await fetch('https://itemshop.gg/api/v1/shop/fortnite', { signal: AbortSignal.timeout(12000) });
+            if (!res.ok) throw new Error(`itemshop.gg responded with ${res.status}`);
+            const shop = (await res.json()).data;
+            const items = shop.sections.flatMap(section => section.items);
+            const byId = new Map(items.filter(item => item.id).map(item => [item.id, item]));
+            const bundles = items.filter(item => item.type === 'Bundle');
+            const bundleContents = new Map(bundles.map(bundle => [
+                bundle.id,
+                new Set((bundle.contents || []).map(content => content.itemKey.split(':').pop()))
+            ]));
+
+            return (entry) => {
+                const ids = ['brItems', 'tracks', 'instruments', 'cars', 'legoKits']
+                    .flatMap(key => (entry[key] || []).map(item => item.id));
+                let match;
+
+                // Bundles need their contents matched, since their id is not the id of a cosmetic.
+                if (entry.bundle) {
+                    const wantedName = normalizeName(entry.bundle.name).replace(/bundle$/, '');
+
+                    // Prefer the bundle offer with the same name.
+                    match = bundles.find(bundle => normalizeName(bundle.name).replace(/bundle$/, '') === wantedName);
+
+                    // Some offers are grouped under a cosmetic's name (outfit + back bling, etc.).
+                    if (!match) {
+                        match = items.find(item => {
+                            if (normalizeName(item.name).replace(/bundle$/, '') !== wantedName) return false;
+                            const contents = new Set((item.contents || []).map(content => content.itemKey.split(':').pop()));
+                            return ids.length > 0 && ids.filter(id => contents.has(id)).length / ids.length >= 0.5;
+                        });
+                    }
+
+                    if (!match && ids.length) {
+                        let bestScore = 0;
+                        for (const bundle of bundles) {
+                            const contents = bundleContents.get(bundle.id) || new Set();
+                            const coverage = ids.filter(id => contents.has(id)).length / ids.length;
+                            const bundleName = normalizeName(bundle.name).replace(/bundle$/, '');
+                            const nameBonus = wantedName && bundleName && (bundleName.includes(wantedName) || wantedName.includes(bundleName)) ? 0.25 : 0;
+                            const score = coverage + nameBonus;
+                            if (score > bestScore) {
+                                bestScore = score;
+                                match = bundle;
+                            }
+                        }
+                        if (bestScore < 0.5) match = undefined;
+                    }
+                }
+
+                if (!match) {
+                    for (const id of ids) {
+                        if (byId.has(id)) {
+                            match = byId.get(id);
+                            break;
+                        }
+                    }
+                }
+
+                if (!match) {
+                    const names = [entry.bundle?.name, ...['brItems', 'tracks', 'instruments', 'cars', 'legoKits']
+                        .flatMap(key => (entry[key] || []).map(item => item.name))].filter(Boolean);
+                    for (const name of names) {
+                        const wanted = normalizeName(name);
+                        match = items.find(item => normalizeName(item.name) === wanted);
+                        if (match) break;
+                    }
+                }
+
+                return match?.sourceUrl ? withCreatorCode(match.sourceUrl) : defaultShopURL;
+            };
+        } catch (error) {
+            console.log(error);
+            return () => defaultShopURL;
+        }
+    }
+
+    // Showcase videos come from a separate feed; links no longer depend on it.
+    async function getShowcaseVideos() {
+        try {
+            const res = await fetch('https://localpost.teamquadb.in.th/fortniteitemshop', { signal: AbortSignal.timeout(6000) });
+            if (!res.ok) throw new Error(`showcase feed responded with ${res.status}`);
+            const data = await res.json();
+            return new Map((data.shop || [])
+                .filter(item => item.offerId)
+                .map(item => [item.offerId, (item.video || '').split('?')[0]]));
+        } catch (error) {
+            console.log(error);
+            return new Map();
+        }
+    }
 
     async function getallfortniteskins() {
         // old
@@ -76,33 +183,18 @@
         //remove all layout.name == 'Jam Tracks' and 'OG Season Shop'
         data.data.entries = data.data.entries.filter(item => item.layout ? item.layout.name != 'Jam Tracks' && item.layout.name != 'OG Season Shop' && item.layout.name != 'Prove Your Power' : item.layoutId == 'alc.0' ? false : true);
         console.log(data.data.entries);
-        try {
-            const res2 = await fetch('https://localpost.teamquadb.in.th/fortniteitemshop', {signal : AbortSignal.timeout(12000)});
-            let data2 = await res2.json();
-            for (let i = 0; i < data.data.entries.length; i++) {
-                //find webUrl by offerId in array data2.shop
-                // data2.shop = data2.shop.filter(item => item.offerId == data.data.entries[i].offerId);
-                // return data.shop.webURL;
-                if (data2.shop.filter(item => item.offerId == data.data.entries[i].offerId).length > 0) {
-                    data.data.entries[i].webURL = "https://www.fortnite.com"+data2.shop.filter(item => item.offerId == data.data.entries[i].offerId)[0].webURL+"?creator-code=boyalone99";
-                    data.data.entries[i].video = data2.shop.filter(item => item.offerId == data.data.entries[i].offerId)[0].video.split('?')[0];
-                } else {
-                    data.data.entries[i].webURL = "https://www.fortnite.com/item-shop?creator-code=boyalone99";
-                    data.data.entries[i].video = "";
-                }
-                //check data.data.entries[i].outDate is less than 24 hours add data.data.entries[i].outDateToday is true
-                if (new Date(data.data.entries[i].outDate).getTime() - new Date().getTime() < 24 * 60 * 60 * 1000) {
-                    data.data.entries[i].outDateToday = true;
-                } else {
-                    data.data.entries[i].outDateToday = false;
-                }
-            }
-        } catch (error) {
-            console.log(error);
-            //add "https://www.fortnite.com/item-shop?creator-code=boyalone99" to every data.data.entries
-            for (let i = 0; i < data.data.entries.length; i++) {
-                data.data.entries[i].webURL = "https://www.fortnite.com/item-shop?creator-code=boyalone99";
-                data.data.entries[i].video = "";
+        const [resolveItemLink, showcaseVideos] = await Promise.all([
+            getItemLinkResolver(),
+            getShowcaseVideos()
+        ]);
+        for (let i = 0; i < data.data.entries.length; i++) {
+            data.data.entries[i].webURL = resolveItemLink(data.data.entries[i]);
+            data.data.entries[i].video = showcaseVideos.get(data.data.entries[i].offerId) || '';
+            //check data.data.entries[i].outDate is less than 24 hours add data.data.entries[i].outDateToday is true
+            if (new Date(data.data.entries[i].outDate).getTime() - new Date().getTime() < 24 * 60 * 60 * 1000) {
+                data.data.entries[i].outDateToday = true;
+            } else {
+                data.data.entries[i].outDateToday = false;
             }
         }
         if (out) {
