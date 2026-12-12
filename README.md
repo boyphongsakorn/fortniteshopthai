@@ -2,6 +2,10 @@
 
 Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
 
+## Requirements
+
+- Node.js 22 or newer (see `.nvmrc` / `.node-version`)
+
 ## Creating a project
 
 If you're seeing this, you've probably already done this step. Congrats!
