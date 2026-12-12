@@ -4,7 +4,7 @@ Everything you need to build a Svelte project, powered by [`sv`](https://github.
 
 ## Requirements
 
-- Node.js 22 or newer (see `.nvmrc` / `.node-version`)
+- Node.js 22 (see `.nvmrc` / `.node-version`; Vercel builds and functions use `nodejs22.x`)
 
 ## Creating a project
 
